@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pix Ledger · Saldo & Conciliação</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">₢</div>
+      <div>
+        <h1>Pix Ledger</h1>
+        <p>Controle de saldo, fila de webhooks e conciliação automática</p>
+      </div>
+    </div>
+    <div class="live" id="live"><span class="dot"></span> <span id="liveText">conectando…</span></div>
+  </header>
+
+  <main>
+    <!-- Workers -->
+    <section class="workers" id="workers"></section>
+
+    <!-- Contas -->
+    <section>
+      <div class="section-head">
+        <h2>Contas</h2>
+        <span class="hint">Clique numa conta para ver o extrato do ledger</span>
+      </div>
+      <div class="accounts" id="accounts"></div>
+    </section>
+
+    <!-- Testes rápidos -->
+    <section class="panel tests">
+      <div class="section-head">
+        <h2>Testes rápidos em 1 clique</h2>
+        <label class="inline">Conta alvo
+          <select id="targetAccount"></select>
+        </label>
+      </div>
+      <div class="test-grid">
+        <button class="sim ok" data-sim="normal">
+          <strong>Simular Pix Normal</strong><span>Webhook OK → crédito em até 5s</span>
+        </button>
+        <button class="sim warn" data-sim="retry">
+          <strong>Simular Pix com Falha Temporária</strong><span>Falha 2× → retry com backoff → crédito</span>
+        </button>
+        <button class="sim danger" data-sim="lost">
+          <strong>Simular Pix Perdido</strong><span>Caiu no banco sem webhook → conciliação recupera</span>
+        </button>
+        <button class="sim info" data-sim="duplicate">
+          <strong>Simular Webhook Duplicado</strong><span>Mesmo e2e 3× → crédito só 1×</span>
+        </button>
+      </div>
+      <div class="manual-row">
+        <button class="ghost" id="btnQueue">⟳ Processar fila agora</button>
+        <button class="ghost" id="btnRecon">⚖ Conciliar agora (sem carência)</button>
+        <span class="hint">Os workers fazem isso sozinhos — os botões só aceleram a demonstração.</span>
+      </div>
+      <ul class="activity" id="activity"></ul>
+    </section>
+
+    <!-- Pix OUT + Nova conta -->
+    <section class="two-col">
+      <form class="panel" id="transferForm">
+        <h2>Enviar Pix (PIX_OUT)</h2>
+        <label>De
+          <select id="tFrom"></select>
+        </label>
+        <label>Chave Pix de destino
+          <input id="tTo" value="destino@outrobanco.com.br" required />
+        </label>
+        <label>Valor (R$)
+          <input id="tAmount" inputmode="decimal" value="50,00" required />
+        </label>
+        <label>Idempotency-Key
+          <div class="key-row"><input id="tKey" readonly /><button type="button" class="ghost small" id="tNewKey">nova</button></div>
+        </label>
+        <div class="btn-row">
+          <button type="submit" class="primary">Enviar Pix</button>
+          <button type="button" class="ghost" id="tReplay" title="Reenvia com a MESMA Idempotency-Key">Reenviar mesma chave</button>
+        </div>
+        <p class="hint">Tente um valor maior que o saldo: o débito é bloqueado atomicamente.</p>
+      </form>
+
+      <form class="panel" id="accountForm">
+        <h2>Nova conta</h2>
+        <label>Titular <input id="aName" placeholder="Carla Mendes" required /></label>
+        <label>Chave Pix <input id="aKey" placeholder="carla@email.com" required /></label>
+        <label>Depósito inicial (R$) <input id="aDeposit" inputmode="decimal" value="100,00" /></label>
+        <div class="btn-row"><button type="submit" class="primary">Criar conta</button></div>
+      </form>
+    </section>
+
+    <!-- Ledger -->
+    <section class="panel">
+      <div class="section-head">
+        <h2>Extrato do Ledger <span class="muted" id="ledgerOwner"></span></h2>
+        <span class="hint">Livro-razão imutável — fonte do saldo auditado</span>
+      </div>
+      <div class="table-wrap"><table id="ledgerTable">
+        <thead><tr><th>#</th><th>Data</th><th>Tipo</th><th>Origem</th><th>Descrição</th><th>end_to_end_id</th><th class="r">Valor</th><th>Status</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </section>
+
+    <section class="two-col wide-left">
+      <section class="panel">
+        <div class="section-head">
+          <h2>Fila de Webhooks</h2>
+          <span class="hint">Tentativas, backoff e resolução</span>
+        </div>
+        <div class="table-wrap"><table id="webhookTable">
+          <thead><tr><th>#</th><th>end_to_end_id</th><th class="r">Valor</th><th>Status</th><th>Tent.</th><th>Próx. retry</th><th>Detalhe</th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+      </section>
+
+      <section class="panel">
+        <div class="section-head">
+          <h2>Log de Conciliações</h2>
+          <span class="hint">Banco × Ledger</span>
+        </div>
+        <div class="table-wrap"><table id="reconTable">
+          <thead><tr><th>#</th><th>Hora</th><th>Checados</th><th>Faltantes</th><th class="r">Recuperado</th><th>Status</th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+      </section>
+    </section>
+
+    <section class="panel">
+      <div class="section-head">
+        <h2>Extrato externo do banco (PSP)</h2>
+        <span class="hint">O que de fato liquidou — "✓ no ledger" indica que foi refletido no app</span>
+      </div>
+      <div class="table-wrap"><table id="bankTable">
+        <thead><tr><th>#</th><th>Liquidação</th><th>Chave Pix</th><th>end_to_end_id</th><th>Direção</th><th class="r">Valor</th><th>No ledger?</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </section>
+  </main>
+
+  <footer>FastAPI · SQLAlchemy · SQLite (WAL, BEGIN IMMEDIATE) · valores em centavos inteiros · atualização a cada 2s</footer>
+  <script src="/static/app.js"></script>
+</body>
+</html>
